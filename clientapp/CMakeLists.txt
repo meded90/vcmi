@@ -12,6 +12,7 @@ if(IOS)
 		CFocusableHelper.cpp
 		ios/GameChatKeyboardHandler.m
 		ios/main.m
+		ios/SceneDelegate.m
 		ios/startSDL.mm
 	)
 	set(clientapp_HEADERS ${clientapp_HEADERS}
