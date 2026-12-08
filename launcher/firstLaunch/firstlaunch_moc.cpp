@@ -394,6 +394,34 @@ static QString defaultStartDirForOpen()
 }
 
 
+/// True for a copy that the iOS document picker (import mode) placed into the app temporary "-Inbox" folder
+static bool isPickerImportCopy(const QString & path)
+{
+#ifdef VCMI_IOS
+	const QString tempRoot = QFileInfo(QDir::tempPath()).canonicalFilePath();
+	const QString filePath = QFileInfo(path).canonicalFilePath();
+	return !tempRoot.isEmpty() && filePath.startsWith(tempRoot + QLatin1Char('/'));
+#else
+	Q_UNUSED(path);
+	return false;
+#endif
+}
+
+static void discardPickerImportCopy(const QString & path)
+{
+	if(isPickerImportCopy(path))
+		QFile::remove(path);
+}
+
+/// Moves the source when it is a disposable copy, otherwise copies it; avoids a second copy of the ~1 GB installer
+static void moveOrCopyFile(const QString & source, const QString & destination, bool sourceIsDisposable)
+{
+	QFile::remove(destination);
+	if(sourceIsDisposable && QFile::rename(source, destination))
+		return;
+	Helper::performNativeCopy(source, destination);
+}
+
 QString FirstLaunchView::checkFileMagic(const QString &filename, const QString &filter, const QByteArray &magic, const QString &ext, bool &openFailed) const
 {
 	QFile file(filename);
@@ -479,6 +507,7 @@ void FirstLaunchView::extractGogData()
 	QString errorText = checkFileMagic(fileExe, filterExe, QByteArray{"MZP"}, "EXE", needPostCopyCheckExe);
 	if(!errorText.isEmpty())
 	{
+		discardPickerImportCopy(fileExe);
 		QMessageBox::critical(this, tr("Invalid file selected"), errorText);
 		return;
 	}
@@ -501,11 +530,16 @@ void FirstLaunchView::extractGogData()
 
 	QString fileBin = haveCandidate ? fileBinCandidate : fileSelection(titleBin, filterBin, exeInfo.absolutePath());
 	if(fileBin.isEmpty())
+	{
+		discardPickerImportCopy(fileExe);
 		return;
+	}
 
 	errorText = checkFileMagic(fileBin, filterBin, QByteArray{"idska32"}, "BIN", needPostCopyCheckBin);
 	if(!errorText.isEmpty())
 	{
+		discardPickerImportCopy(fileExe);
+		discardPickerImportCopy(fileBin);
 		QMessageBox::critical(this, tr("Invalid data file"), errorText);
 		return;
 	}
@@ -611,10 +645,7 @@ bool FirstLaunchView::performCopyFlow(const QString& path, ProgressOverlay* over
 		overlay->setValue(i + 1);
 		qApp->processEvents();
 
-		if(QFile::exists(plan[i].destination))
-			QFile::remove(plan[i].destination);
-
-		Helper::performNativeCopy(plan[i].source, plan[i].destination);
+		moveOrCopyFile(plan[i].source, plan[i].destination, removeSource);
 
 		logGlobal->info("Copying '%s' -> '%s'", plan[i].source.toStdString(), plan[i].destination.toStdString());
 	}
@@ -674,7 +705,7 @@ void FirstLaunchView::extractGogDataAsync(QString filePathBin, QString filePathE
 
 		// 2) Copy selected files into tmp
 		logGlobal->info("Performing native copy...");
-		Helper::performNativeCopy(filePathExe, tmpFileExe);
+		moveOrCopyFile(filePathExe, tmpFileExe, isPickerImportCopy(filePathExe));
 
 		if(needPostCopyCheckExe)
 		{
@@ -687,7 +718,7 @@ void FirstLaunchView::extractGogDataAsync(QString filePathBin, QString filePathE
 			}
 		}
 
-		Helper::performNativeCopy(filePathBin, tmpFileBin);
+		moveOrCopyFile(filePathBin, tmpFileBin, isPickerImportCopy(filePathBin));
 
 		if(needPostCopyCheckBin)
 		{
